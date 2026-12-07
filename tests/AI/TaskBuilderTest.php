@@ -328,4 +328,122 @@ class TaskBuilderTest extends TestCase
         $this->assertTrue($result['success']);
         $this->assertEquals('INST001', TestTool::$receivedParams['product_id']);
     }
+
+    public function testRunReportsProviderUsage()
+    {
+        $provider = new class {
+            public function generate($params)
+            {
+                return [
+                    'text' => 'ok',
+                    'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+                ];
+            }
+        };
+
+        $result = (new TaskBuilder($provider))->prompt('hi')->run();
+
+        $this->assertSame(
+            ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+            $result['usage']
+        );
+    }
+
+    public function testUsageSumsAcrossToolDecisionAndAnswer()
+    {
+        $provider = new class {
+            public function generate($params)
+            {
+                $prompt = $params['prompt'] ?? '';
+
+                $text = str_contains($prompt, 'Decide if you should call ONE tool')
+                    ? '{"tool":"get_status","params":{"order_id":"123"}}'
+                    : 'Order 123 is shipped';
+
+                return [
+                    'text' => $text,
+                    'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+                ];
+            }
+        };
+
+        $result = (new TaskBuilder($provider))
+            ->tool('get_status', fn ($params) => ['status' => 'shipped'], 'Get order status', ['order_id' => ['string', 'Order id']])
+            ->prompt('status of my order')
+            ->run();
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(20, $result['usage']['prompt_tokens']);
+        $this->assertSame(10, $result['usage']['completion_tokens']);
+        $this->assertSame(30, $result['usage']['total_tokens']);
+    }
+
+    public function testUsageAccumulatesAcrossAgentTurns()
+    {
+        $provider = new class {
+            public int $calls = 0;
+
+            public function generate($params)
+            {
+                $this->calls++;
+                $prompt = $params['prompt'] ?? '';
+
+                if (str_contains($prompt, 'Decide if you should call ONE tool')) {
+                    $text = $this->calls === 1
+                        ? '{"tool":"get_status","params":{"order_id":"1"}}'
+                        : '{"tool":"none","params":{}}';
+                } else {
+                    $text = 'Final answer';
+                }
+
+                return [
+                    'text' => $text,
+                    'usage' => ['total_tokens' => 15],
+                ];
+            }
+        };
+
+        $result = (new TaskBuilder($provider))
+            ->tool('get_status', fn ($params) => ['status' => 'ok'], 'Get status', ['order_id' => ['string', 'Id']])
+            ->prompt('track my order')
+            ->loop(5)
+            ->run();
+
+        $this->assertTrue($result['goal_achieved']);
+        $this->assertSame(2, $result['agent_turns']);
+        $this->assertSame(3, $provider->calls);
+        $this->assertSame(45, $result['usage']['total_tokens']);
+    }
+
+    public function testUsageMergesNestedAndProviderSpecificKeys()
+    {
+        $provider = new class {
+            public function generate($params)
+            {
+                $prompt = $params['prompt'] ?? '';
+
+                $text = str_contains($prompt, 'Decide if you should call ONE tool')
+                    ? '{"tool":"none","params":{}}'
+                    : 'ok';
+
+                return [
+                    'text' => $text,
+                    'usage' => [
+                        'input_tokens' => 10,
+                        'output_tokens' => 5,
+                        'cache_creation' => ['ephemeral_1h_input_tokens' => 3],
+                    ],
+                ];
+            }
+        };
+
+        $result = (new TaskBuilder($provider))
+            ->tool('noop', fn ($params) => 'x')
+            ->prompt('hi')
+            ->run();
+
+        $this->assertSame(20, $result['usage']['input_tokens']);
+        $this->assertSame(10, $result['usage']['output_tokens']);
+        $this->assertSame(6, $result['usage']['cache_creation']['ephemeral_1h_input_tokens']);
+    }
 }

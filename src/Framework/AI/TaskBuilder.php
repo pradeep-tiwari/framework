@@ -30,6 +30,9 @@ class TaskBuilder
     protected array $tools = [];
     protected array $contentParts = [];
 
+    // Token usage accumulated across all provider calls in this run
+    protected array $usage = [];
+
     // Agent loop properties
     protected int $maxTurns = 1;
     protected ?string $agentGoal = null;
@@ -346,12 +349,12 @@ class TaskBuilder
     {
         // Multi-turn agent mode
         if ($this->maxTurns > 1) {
-            return $this->runAgentMode();
+            return array_merge($this->runAgentMode(), ['usage' => $this->usage]);
         }
 
         // Single-turn mode (existing behavior)
         if (! empty($this->tools) && ($this->prompt !== null || ! empty($this->messages))) {
-            return $this->runWithTools();
+            return array_merge($this->runWithTools(), ['usage' => $this->usage]);
         }
 
         $params = $this->buildParams();
@@ -362,6 +365,7 @@ class TaskBuilder
             $params['cache_ttl'] = $this->cacheTtl;
         }
         $result = $this->provider->generate($params);
+        $this->addUsage($result['usage'] ?? []);
         $rawResponse = $result['text'] ?? '';
 
         $data = $this->extractAndDecodeJson($rawResponse);
@@ -400,6 +404,7 @@ class TaskBuilder
             'data' => $success ? $data : null,
             'raw' => $rawResponse,
             'errors' => $this->errors,
+            'usage' => $this->usage,
         ];
     }
 
@@ -489,6 +494,7 @@ class TaskBuilder
         $params['temperature'] = $temperature;
 
         $result = $this->provider->generate($params);
+        $this->addUsage($result['usage'] ?? []);
 
         return (string)($result['text'] ?? '');
     }
@@ -758,6 +764,7 @@ class TaskBuilder
             $params['cache_ttl'] = $this->cacheTtl;
         }
         $result = $this->provider->generate($params);
+        $this->addUsage($result['usage'] ?? []);
         $rawResponse = $result['text'] ?? '';
 
         $data = $this->extractAndDecodeJson($rawResponse);
@@ -858,5 +865,31 @@ class TaskBuilder
             'tools_used' => [$result['tool_name']],
             'tool_results' => [$result['tool_name'] => $result['tool_result']],
         ];
+    }
+
+    /**
+     * Accumulate token usage across all provider calls made during this run.
+     * Numeric leaves are summed recursively, so provider-specific shapes
+     * (OpenAI's *_tokens, Anthropic's input/output_tokens, Gemini's
+     * *TokenCount) all aggregate correctly.
+     */
+    protected function addUsage(array $usage): void
+    {
+        $this->usage = $this->mergeUsage($this->usage, $usage);
+    }
+
+    private function mergeUsage(array $into, array $from): array
+    {
+        foreach ($from as $key => $value) {
+            if (is_array($value) && is_array($into[$key] ?? null)) {
+                $into[$key] = $this->mergeUsage($into[$key], $value);
+            } elseif (is_numeric($into[$key] ?? null) && is_numeric($value)) {
+                $into[$key] += $value;
+            } else {
+                $into[$key] = $value;
+            }
+        }
+
+        return $into;
     }
 }

@@ -47,7 +47,11 @@ class Fake extends AI
         return [
             'text' => $this->nextResponse(),
             'finish_reason' => 'stop',
-            'usage' => [],
+            'usage' => [
+                'prompt_tokens' => 10,
+                'completion_tokens' => 5,
+                'total_tokens' => 15,
+            ],
             'raw' => ['fake' => true],
         ];
     }

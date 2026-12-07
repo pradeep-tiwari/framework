@@ -36,6 +36,18 @@ class FakeProviderTest extends TestCase
         $this->assertSame(['fake' => true], $result['raw']);
     }
 
+    public function testGenerateReportsDeterministicUsage()
+    {
+        $this->ai->respondWith(['hello']);
+
+        $result = $this->ai->generate(['prompt' => 'say hi']);
+
+        $this->assertSame(
+            ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+            $result['usage']
+        );
+    }
+
     public function testResponsesAreConsumedInOrder()
     {
         $this->ai->respondWith(['first', 'second']);

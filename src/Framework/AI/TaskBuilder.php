@@ -29,8 +29,6 @@ class TaskBuilder
     protected ?int $cacheTtl = null;
     protected array $tools = [];
     protected array $contentParts = [];
-
-    // Token usage accumulated across all provider calls in this run
     protected array $usage = [];
 
     // Agent loop properties
